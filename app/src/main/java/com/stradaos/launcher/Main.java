@@ -16373,14 +16373,23 @@ public class Main extends Activity {
 
     private void applyAutoBrightness() {
         try {
+            BrightReceiver.apply(this);   // brillo del sistema (vale en cualquier app) + alarma de cada minuto
+            // Sin permiso de ajustes del sistema: respaldo con el brillo de la ventana de StradaOS
             android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
             float want = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-            if (prefs.getBoolean("abr_on", false)) {
-                int pct = brightNight() ? prefs.getInt("abr_night", 20) : prefs.getInt("abr_day", 100);
+            if (prefs.getBoolean("abr_on", false) && !BrightReceiver.canWrite(this)) {
+                int pct = BrightReceiver.night(prefs) ? prefs.getInt("abr_night", 20) : prefs.getInt("abr_day", 100);
                 want = Math.max(1, Math.min(100, pct)) / 100f;
             }
             if (lp.screenBrightness != want) { lp.screenBrightness = want; getWindow().setAttributes(lp); }
         } catch (Throwable e) { Guard.log("Brillo automático: " + e); }
+    }
+
+    private void askWriteSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                android.net.Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Throwable e) { Guard.log("Permiso de brillo: " + e); }
     }
 
     /** Amanecer y atardecer de hoy si el modo automático los usa y ya hay ubicación; si no, null (horas fijas). */
@@ -17507,11 +17516,14 @@ public class Main extends Activity {
         }
         LinearLayout br = section(body, "Brillo automático");
         final boolean abrOn = prefs.getBoolean("abr_on", false);
-        toggle(br, "Cambiar el brillo de día y de noche", "Solo afecta a StradaOS, sin permisos especiales",
+        toggle(br, "Cambiar el brillo de día y de noche", "Cambia el brillo del sistema, en cualquier app (pide el permiso «Modificar ajustes del sistema»)",
             abrOn, new IntCb() { public void on(int i) {
                 prefs.edit().putBoolean("abr_on", i == 1).apply();
+                if (i == 1 && !BrightReceiver.canWrite(Main.this)) askWriteSettings();
                 applyAutoBrightness(); showSettings(settingsCat);
             }});
+        if (abrOn && !BrightReceiver.canWrite(this))
+            row(br, "Falta el permiso «Modificar ajustes del sistema»", "Toca para concederlo; así el brillo cambia en cualquier app", "Conceder", new Runnable() { public void run() { askWriteSettings(); }});
         if (abrOn) {
             final boolean abrSun = "sun".equals(prefs.getString("abr_mode", "fixed"));
             choice(br, "Horario", "Amanecer y atardecer: se calcula con el GPS, sin internet",

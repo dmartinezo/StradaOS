@@ -22,6 +22,7 @@
     <!-- Android 9+: «Desinstalar» desde el cajón (abre la confirmación de Android) -->
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+    <uses-permission android:name="android.permission.WRITE_SETTINGS"/>
     <!-- 2.47: «Abrir StradaOS al encender» en Android 10+ (sin «Mostrar sobre otras apps», Android no deja abrirse solo) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -87,6 +88,14 @@
                 <action android:name="com.syu.widget.BtavService"/>
             </intent-filter>
         </service>
+        <receiver android:name="com.stradaos.launcher.BrightReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.stradaos.launcher.BRIGHT_TICK"/>
+            </intent-filter>
+        </receiver>
         <receiver android:name="com.stradaos.launcher.BootReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>

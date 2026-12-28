@@ -536,7 +536,6 @@ public class Main extends Activity {
         trialPollNow();   // 2.51: volvió del navegador o del celular con la prueba pedida
         resumed = true;
         front = true;
-        applyAutoBrightness();
         if (winHeld) {
             winHeld = false;
             if (winShown && SDK < 29 && SystemClock.elapsedRealtime() - winTouchAt > 1200) { h.removeCallbacks(winClosed); h.postDelayed(winClosed, 900); }
@@ -1774,7 +1773,6 @@ public class Main extends Activity {
             }
             updatePlayIcon();
             updateStatusIcons();
-            if (themeTick % 15 == 0) applyAutoBrightness();
             if (++themeTick % 30 == 0) {
                 int was = themeKey();
                 applyTheme();
@@ -5077,8 +5075,8 @@ public class Main extends Activity {
     /** Aurora y Cobalto son gratis para todos desde la 2.24. Los temas siguientes: en StradaOS Prueba sin código
      *  y, en la versión normal, con el código atado al ID de la pantalla (Fase 3). */
     private boolean premiumUnlocked(String id) {
-        // Compilación personal: todos los temas conocidos quedan desbloqueados (sin licencia, compra ni prueba).
-        return Prem.known(id);
+        return Prem.known(id) && (Prem.free(id) || debugUnlock() || Lic.has(this, id) || (Canal.PLAY && Pay.owns(this, id))
+            || Trial.active(this, id));   // 2.51: prueba de 30 min con anuncio
     }
 
     /** StradaOS Prueba aplica los temas sin código, salvo que se quiera probar el desbloqueo como en la versión normal. */
@@ -16355,34 +16353,6 @@ public class Main extends Activity {
         return new int[]{((rise % 1440) + 1440) % 1440, ((set % 1440) + 1440) % 1440};
     }
 
-    /**
-     * Brillo automático por horario (día/noche). Se aplica solo a la ventana de StradaOS (sin permisos especiales);
-     * «sun» = noche entre atardecer y amanecer (GPS), «fixed» = horas elegidas. Apagado: brillo del sistema.
-     */
-    private boolean brightNight() {
-        Calendar c = Calendar.getInstance();
-        int m = c.get(Calendar.HOUR_OF_DAY) * 60 + c.get(Calendar.MINUTE);
-        int a = prefs.getInt("abr_start", 20 * 60), b = prefs.getInt("abr_end", 7 * 60);
-        if ("sun".equals(prefs.getString("abr_mode", "fixed")) && !Double.isNaN(sunLat)) {
-            int[] sun = sunTimes(sunLat, sunLon, c);
-            a = sun[1]; b = sun[0];
-        }
-        if (a == b) return false;
-        return a < b ? (m >= a && m < b) : (m >= a || m < b);
-    }
-
-    private void applyAutoBrightness() {
-        try {
-            android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-            float want = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-            if (prefs.getBoolean("abr_on", false)) {
-                int pct = brightNight() ? prefs.getInt("abr_night", 20) : prefs.getInt("abr_day", 100);
-                want = Math.max(1, Math.min(100, pct)) / 100f;
-            }
-            if (lp.screenBrightness != want) { lp.screenBrightness = want; getWindow().setAttributes(lp); }
-        } catch (Throwable e) { Guard.log("Brillo automático: " + e); }
-    }
-
     /** Amanecer y atardecer de hoy si el modo automático los usa y ya hay ubicación; si no, null (horas fijas). */
     private int[] sunToday() {
         if (!prefs.getBoolean("auto_sun", false) || Double.isNaN(sunLat)) return null;
@@ -16472,7 +16442,6 @@ public class Main extends Activity {
             prefs.edit().putInt(key, minutes).apply();
             int was = themeKey();
             applyThemeNow();   // horario elegido a mano: sin espera
-            applyAutoBrightness();
             if (was != themeKey()) { applyAccent(); rebuild(); }
             showSettings(settingsCat);
         }});
@@ -17504,45 +17473,6 @@ public class Main extends Activity {
                     prefs.edit().putInt("theme_delay_light", THEME_DELAYS[i]).apply();
                     showSettings(settingsCat);
                 }});
-        }
-        LinearLayout br = section(body, "Brillo automático");
-        final boolean abrOn = prefs.getBoolean("abr_on", false);
-        toggle(br, "Cambiar el brillo de día y de noche", "Solo afecta a StradaOS, sin permisos especiales",
-            abrOn, new IntCb() { public void on(int i) {
-                prefs.edit().putBoolean("abr_on", i == 1).apply();
-                applyAutoBrightness(); showSettings(settingsCat);
-            }});
-        if (abrOn) {
-            final boolean abrSun = "sun".equals(prefs.getString("abr_mode", "fixed"));
-            choice(br, "Horario", "Amanecer y atardecer: se calcula con el GPS, sin internet",
-                new String[]{"Horas fijas", "Amanecer y atardecer"}, abrSun ? 1 : 0, new IntCb() { public void on(int i) {
-                    prefs.edit().putString("abr_mode", i == 1 ? "sun" : "fixed").apply();
-                    applyAutoBrightness(); showSettings(settingsCat);
-                }});
-            int[] asun = Double.isNaN(sunLat) ? null : sunTimes(sunLat, sunLon, Calendar.getInstance());
-            if (abrSun && asun != null) {
-                row(br, "Hoy", I18n.t("Amanecer") + " " + fmtMinutes(asun[0]) + " · " + I18n.t("Atardecer") + " " + fmtMinutes(asun[1]), null, null);
-            } else {
-                if (abrSun) row(br, "Esperando la ubicación del GPS", "Mientras tanto usa las horas fijas", "", null);
-                row(br, "Noche desde", null, fmtMinutes(prefs.getInt("abr_start", 20 * 60)), new Runnable() { public void run() {
-                    askDarkTime("abr_start", 20 * 60, "Noche desde");
-                }});
-                row(br, "Día desde", null, fmtMinutes(prefs.getInt("abr_end", 7 * 60)), new Runnable() { public void run() {
-                    askDarkTime("abr_end", 7 * 60, "Día desde");
-                }});
-            }
-            final int[] bl = {5, 10, 15, 20, 30, 40, 50, 60, 70, 80, 90, 100};
-            String[] bo = new String[bl.length];
-            int sd2 = bl.length - 1, sn2 = 3, cd2 = prefs.getInt("abr_day", 100), cn2 = prefs.getInt("abr_night", 20);
-            for (int i = 0; i < bl.length; i++) { bo[i] = bl[i] + " %"; if (bl[i] == cd2) sd2 = i; if (bl[i] == cn2) sn2 = i; }
-            choice(br, "Brillo de día", null, bo, sd2, new IntCb() { public void on(int i) {
-                prefs.edit().putInt("abr_day", bl[i]).apply();
-                applyAutoBrightness(); showSettings(settingsCat);
-            }});
-            choice(br, "Brillo de noche", null, bo, sn2, new IntCb() { public void on(int i) {
-                prefs.edit().putInt("abr_night", bl[i]).apply();
-                applyAutoBrightness(); showSettings(settingsCat);
-            }});
         }
         LinearLayout a = section(body, "Color de acento");
         LinearLayout r = rowBase(a, "Color", "Botones, anillo del reproductor, ruta y etiquetas");

@@ -39,21 +39,44 @@ public class BrightReceiver extends BroadcastReceiver {
         return a < b ? (m >= a && m < b) : (m >= a || m < b);
     }
 
+    static int targetPct(SharedPreferences p, int force) {
+        boolean n = force < 0 ? night(p) : force == 1;
+        int pct = n ? p.getInt("abr_night", 20) : p.getInt("abr_day", 100);
+        return Math.max(1, Math.min(100, pct));
+    }
+
+    static boolean overlayMode(SharedPreferences p) { return "overlay".equals(p.getString("abr_method", "system")); }
+
     /** Aplica el brillo que toca ahora y deja la alarma del minuto siguiente (o la quita si está apagado). */
-    static void apply(Context c) {
+    static void apply(Context c) { apply(c, -1); }
+
+    /** force: -1 = según la hora, 0 = día, 1 = noche (para «Probar»). */
+    static void apply(Context c, int force) {
         SharedPreferences p = c.getSharedPreferences("launcher", 0);
-        if (!p.getBoolean("abr_on", false)) { schedule(c, false); return; }
+        if (!p.getBoolean("abr_on", false)) { schedule(c, false); DimService.sync(c, false); return; }
         schedule(c, true);
+        if (overlayMode(p)) { DimService.sync(c, true); return; }
+        DimService.sync(c, false);
         if (!canWrite(c)) return;
-        int pct = night(p) ? p.getInt("abr_night", 20) : p.getInt("abr_day", 100);
-        int v = Math.max(1, Math.min(255, Math.round(Math.max(1, Math.min(100, pct)) * 255f / 100f)));
+        write(c, targetPct(p, force));
+    }
+
+    /** Escribe el brillo del sistema; devuelve el valor que quedó (0–255) o -1 si falló. */
+    static int write(Context c, int pct) {
+        int v = Math.max(1, Math.min(255, Math.round(pct * 255f / 100f)));
         android.content.ContentResolver r = c.getContentResolver();
         try {
             if (Settings.System.getInt(r, Settings.System.SCREEN_BRIGHTNESS_MODE, 0) != Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
                 Settings.System.putInt(r, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
             if (Settings.System.getInt(r, Settings.System.SCREEN_BRIGHTNESS, -1) != v)
                 Settings.System.putInt(r, Settings.System.SCREEN_BRIGHTNESS, v);
-        } catch (Throwable ignored) { }
+            return Settings.System.getInt(r, Settings.System.SCREEN_BRIGHTNESS, -1);
+        } catch (Throwable e) { return -1; }
+    }
+
+    static int current(Context c) {
+        try { return Settings.System.getInt(c.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, -1); }
+        catch (Throwable e) { return -1; }
     }
 
     static void schedule(Context c, boolean on) {

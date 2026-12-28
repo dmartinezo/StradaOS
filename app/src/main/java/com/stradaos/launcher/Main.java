@@ -16377,12 +16377,30 @@ public class Main extends Activity {
             // Sin permiso de ajustes del sistema: respaldo con el brillo de la ventana de StradaOS
             android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
             float want = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
-            if (prefs.getBoolean("abr_on", false) && !BrightReceiver.canWrite(this)) {
-                int pct = BrightReceiver.night(prefs) ? prefs.getInt("abr_night", 20) : prefs.getInt("abr_day", 100);
+            if (prefs.getBoolean("abr_on", false) && !BrightReceiver.overlayMode(prefs) && !BrightReceiver.canWrite(this)) {
+                int pct = BrightReceiver.targetPct(prefs, -1);
                 want = Math.max(1, Math.min(100, pct)) / 100f;
             }
             if (lp.screenBrightness != want) { lp.screenBrightness = want; getWindow().setAttributes(lp); }
         } catch (Throwable e) { Guard.log("Brillo automático: " + e); }
+    }
+
+    /** Botón «Probar»: aplica el brillo de día o de noche y dice si la pantalla lo aceptó. */
+    private void testBright(int night) {
+        try {
+            if (BrightReceiver.overlayMode(prefs)) {
+                if (!Modern.canOverlay(this)) { toast("Falta el permiso «Mostrar sobre otras apps»"); return; }
+                DimService.show(getApplicationContext(), night);
+                toast("Capa oscura aplicada (se corrige sola en 1 minuto según la hora)");
+                return;
+            }
+            if (!BrightReceiver.canWrite(this)) { toast("Falta el permiso «Modificar ajustes del sistema»"); askWriteSettings(); return; }
+            int pct = BrightReceiver.targetPct(prefs, night);
+            int got = BrightReceiver.write(this, pct);
+            toast(got < 0 ? "Android no dejó escribir el brillo" : "Brillo escrito: " + Math.round(got * 100f / 255f)
+                + " %. Si la pantalla no cambió, usa el método «Capa oscura»");
+            showSettings(settingsCat);
+        } catch (Throwable e) { toast("Error: " + e); }
     }
 
     private void askWriteSettings() {
@@ -17522,9 +17540,19 @@ public class Main extends Activity {
                 if (i == 1 && !BrightReceiver.canWrite(Main.this)) askWriteSettings();
                 applyAutoBrightness(); showSettings(settingsCat);
             }});
-        if (abrOn && !BrightReceiver.canWrite(this))
+        if (abrOn && !BrightReceiver.overlayMode(prefs) && !BrightReceiver.canWrite(this))
             row(br, "Falta el permiso «Modificar ajustes del sistema»", "Toca para concederlo; así el brillo cambia en cualquier app", "Conceder", new Runnable() { public void run() { askWriteSettings(); }});
         if (abrOn) {
+            final boolean abrOv = BrightReceiver.overlayMode(prefs);
+            choice(br, "Método", "Sistema: cambia el brillo real de Android. Capa oscura: oscurece sobre cualquier app, para pantallas que ignoran el brillo del sistema",
+                new String[]{"Brillo del sistema", "Capa oscura"}, abrOv ? 1 : 0, new IntCb() { public void on(int i) {
+                    prefs.edit().putString("abr_method", i == 1 ? "overlay" : "system").apply();
+                    if (i == 1 && !Modern.canOverlay(Main.this)) {
+                        try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:" + getPackageName())).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); } catch (Throwable ignored) { }
+                    } else if (i == 0 && !BrightReceiver.canWrite(Main.this)) askWriteSettings();
+                    applyAutoBrightness(); showSettings(settingsCat);
+                }});
             final boolean abrSun = "sun".equals(prefs.getString("abr_mode", "fixed"));
             choice(br, "Horario", "Amanecer y atardecer: se calcula con el GPS, sin internet",
                 new String[]{"Horas fijas", "Amanecer y atardecer"}, abrSun ? 1 : 0, new IntCb() { public void on(int i) {
@@ -17555,6 +17583,14 @@ public class Main extends Activity {
                 prefs.edit().putInt("abr_night", bl[i]).apply();
                 applyAutoBrightness(); showSettings(settingsCat);
             }});
+            int curSys = BrightReceiver.current(this);
+            row(br, "Estado", I18n.t(abrOv ? "Capa oscura" : "Brillo del sistema") + " · "
+                + I18n.t(abrOv ? (Modern.canOverlay(this) ? "permiso concedido" : "falta el permiso «Mostrar sobre otras apps»")
+                    : (BrightReceiver.canWrite(this) ? "permiso concedido" : "falta el permiso de ajustes del sistema"))
+                + " · " + I18n.t(BrightReceiver.night(prefs) ? "ahora es noche" : "ahora es día"),
+                curSys >= 0 ? (Math.round(curSys * 100f / 255f) + " %") : "", null);
+            row(br, "Probar brillo de noche", "Lo aplica ahora para ver si la pantalla responde", "Probar", new Runnable() { public void run() { testBright(1); }});
+            row(br, "Probar brillo de día", null, "Probar", new Runnable() { public void run() { testBright(0); }});
         }
         LinearLayout a = section(body, "Color de acento");
         LinearLayout r = rowBase(a, "Color", "Botones, anillo del reproductor, ruta y etiquetas");
